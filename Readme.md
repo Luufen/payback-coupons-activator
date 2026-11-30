@@ -63,9 +63,58 @@ docker compose run --rm activator npx playwright test src/__smoke__/stealth.spec
 ```
 
 - Prefer the default mode. Headless Chrome reports `HeadlessChrome` in its user agent. In a real run, Cloudflare issued it no Turnstile token, so the login failed.
-- Nobody can solve a Turnstile or 2FA by hand in the container. If Cloudflare does not issue the token automatically, the run fails.
+- In a normal run nobody sees the screen, so nobody can solve a Turnstile or 2FA by hand. If Cloudflare does not issue the token automatically, the run fails. For the first login (see below), set `VNC_PASSWORD` to watch the screen.
 - Compose expands `$` in unquoted and double-quoted values of the env files, Node does not. Put a value that contains `$` in single quotes.
 - Failure evidence lands on the host: a screenshot (`failure.png`) and the Playwright trace in `test-results/`, the HTML report in `playwright-report/`. Create both folders before the first run (`mkdir -p test-results playwright-report`). A folder that Docker creates belongs to root, and the container cannot write to it.
+
+#### First login: watch the screen over VNC
+
+The `payback-state` volume starts with an empty Chrome profile. PayBack may treat it as a new device and ask for 2FA, which an unattended run cannot answer (it waits 5 minutes, then fails). Your desktop profile cannot be copied over: Chrome encrypts its cookies with a key from the operating system. Run the first login with `VNC_PASSWORD` set instead. The container then shares its virtual screen on port 5900:
+
+```sh
+docker compose run --rm -p 127.0.0.1:5900:5900 -e VNC_PASSWORD='choose-one' activator
+```
+
+Connect a VNC viewer to `localhost:5900` (from another computer: `ssh -L 5900:localhost:5900 <server>` first) and complete the 2FA prompt or the Turnstile checkbox in the browser. VNC traffic is not encrypted and its password check is weak, so publish the port only on `127.0.0.1` and reach it through SSH. After a successful login the session stays in the volume, and later runs need no VNC.
+
+### Home server (e.g. Proxmox)
+
+- **Use a VM, not an LXC container.** Docker in an unprivileged LXC needs `nesting`/`keyctl` and breaks in odd ways, and Chrome makes it worse. A Debian VM with 2 vCPU, 2–4 GB RAM and Docker Engine is enough.
+- **x86_64 only.** Google Chrome has no Linux ARM64 build.
+- **A home IP helps.** Cloudflare trusts a residential German IP far more than a VPS or data-center IP.
+- **Run it on one machine only.** Two machines with their own profiles mean two logins from two places. Turn off the old schedule when the server takes over.
+
+Setup on the VM:
+
+```sh
+git clone <this repo> ~/payback-coupons-activator && cd ~/payback-coupons-activator
+cp .env .env.local                  # then fill in the credentials (and Telegram, optional)
+mkdir -p test-results playwright-report
+docker compose build
+docker compose run --rm -p 127.0.0.1:5900:5900 -e VNC_PASSWORD='choose-one' activator   # first login, see above
+```
+
+### Schedule (cron)
+
+`scripts/cron/payback-activate.sh` wraps one run for cron: no two runs at once and none within 45 minutes of the last one, up to 3 retries 15 minutes apart, a Telegram message with the number of activated coupons, an error message only after the last attempt, and the status in `~/.local/state/payback-activate/last-run.txt`. It reads these variables:
+
+| Variable       | Meaning                                                                                   |
+| -------------- | ----------------------------------------------------------------------------------------- |
+| `PROJECT`      | Path of the checkout (with `.env.local`; in Docker mode also `compose.yaml`)              |
+| `RUNNER`       | `npm` (default: Chrome on the host under `xvfb-run`) or `docker` (`docker compose run`)   |
+| `START_JITTER` | Random start delay of 0 to N seconds (default 0), so runs do not start at the same minute |
+
+**Run it once or twice a day, not every hour.** New coupons appear a few times a week, and every run is another login-shaped visit that PayBack can count. Example (`crontab -e` on the VM), starting at a random time between 08:00–09:30 and 19:00–20:30:
+
+```cron
+0 8,19 * * * RUNNER=docker PROJECT=$HOME/payback-coupons-activator START_JITTER=5400 sh $HOME/payback-coupons-activator/scripts/cron/payback-activate.sh
+```
+
+The user running cron must be allowed to use Docker (member of the `docker` group). Self-checks without network: `sh scripts/cron/retry.test.sh` and `sh scripts/cron/send_telegram.test.sh`.
+
+### Risk of an account ban
+
+This tool only gets past Cloudflare's bot check at login. PayBack still sees what the account does: many coupon activations in a row, at regular times. Automated access is probably against PayBack's terms, and PayBack can lock the account at any time. The activator lowers the footprint where it can (persistent profile instead of a new login each run, a random 0.5–1.5 s pause between clicks, a random start time in cron, at most 4 attempts per scheduled run), but it cannot rule out a ban. Use it at your own risk.
 
 ### Telegram notifications
 

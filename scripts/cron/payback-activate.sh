@@ -4,6 +4,12 @@
 # - Telegram an den Activator-Bot (privater Chat): bei Erfolg mit neuen Coupons "<N> PAYBACK Coupons wurden aktiviert.",
 #   und erst wenn alle Versuche fehlschlagen eine Fehlermeldung.
 # - Status jedes Laufs in ~/.local/state/payback-activate/last-run.txt
+#
+# Umgebungsvariablen (z. B. in der crontab-Zeile gesetzt):
+#   PROJECT       Pfad zum Projekt-Checkout (enthaelt .env.local; im Docker-Modus auch compose.yaml)
+#   RUNNER        npm (Standard: Chrome direkt auf dem Host unter xvfb-run) | docker (docker compose run)
+#   START_JITTER  zufaellige Startverzoegerung 0..N Sekunden (Standard 0), damit Laeufe nicht immer zur selben Minute starten
+#   RETRY_DELAY   Pause zwischen Versuchen in Sekunden (Standard 900; nur fuer den Test kuerzer)
 
 STATE_DIR="$HOME/.local/state/payback-activate"
 STATUS="$STATE_DIR/last-run.txt"
@@ -12,13 +18,34 @@ mkdir -p "$STATE_DIR"
 # Nie zwei Laeufe gleichzeitig, und kein Lauf kurz nach dem letzten (PayBack-Bot-Erkennung bei schnellen Logins).
 exec 9>"$STATE_DIR/lock"
 flock -n 9 || exit 0
-[ -n "$(find "$STATUS" -mmin -45 2>/dev/null)" ] && exit 0  # 45 min: stuendliche Laeufe gehen durch, ein Lauf direkt nach dem Boot nicht
+[ -n "$(find "$STATUS" -mmin -45 2>/dev/null)" ] && exit 0  # 45 min: kein Lauf kurz nach dem letzten (z. B. direkt nach dem Boot)
 
-TS=$(date '+%F %T')
-# PROJECT und RETRY_DELAY sind nur fuer den Test ueberschreibbar.
 PROJECT=${PROJECT:-/mnt/c/www/payback-coupons-activator}
+RUNNER=${RUNNER:-npm}
+START_JITTER=${START_JITTER:-0}
 MAX_ATTEMPTS=4                     # 1 Lauf + 3 Wiederholungen
 RETRY_DELAY=${RETRY_DELAY:-900}    # 15 min Pause: schnelle Re-Logins loesen haertere PayBack-Bot-Pruefungen aus
+
+# random_below <n> -> Zufallszahl 0..n-1 (POSIX sh hat kein $RANDOM)
+random_below() { echo $(( $(od -An -N4 -tu4 /dev/urandom | tr -d ' ') % $1 )); }
+
+# Ein Lauf: Ausgabe auf stdout, Exit-Code des Activators. -T: cron hat kein TTY.
+run_once() {
+  case "$RUNNER" in
+    docker) docker compose run --rm -T activator ;;
+    *) xvfb-run -a npm run activatePaybackCoupons ;;
+  esac
+}
+
+case "$RUNNER" in
+  npm | docker) ;;
+  *) echo "$(date '+%F %T') | fehler: unbekannter RUNNER '$RUNNER' (npm|docker)" > "$STATUS"; exit 1 ;;
+esac
+
+# Zufaellige Startverzoegerung; das Lock bleibt dabei gehalten, damit kein zweiter Lauf dazwischenkommt.
+[ "$START_JITTER" -gt 0 ] && sleep "$(random_below "$START_JITTER")"
+
+TS=$(date '+%F %T')
 
 # Liest Token/Chat-ID aus .env.local (nur im Projekt, nie ausgegeben).
 read_env() { grep "^$1=" "$PROJECT/.env.local" | cut -d= -f2- | tr -d '"'; }
@@ -42,7 +69,7 @@ ATTEMPT=0
 OUT_ALL=""
 while :; do
   ATTEMPT=$((ATTEMPT + 1))
-  OUT=$(xvfb-run -a npm run activatePaybackCoupons 2>&1)
+  OUT=$(run_once 2>&1)
   RC=$?
   OUT_ALL="$OUT_ALL
 $OUT"

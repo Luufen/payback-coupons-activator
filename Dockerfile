@@ -1,8 +1,8 @@
 FROM node:24-bookworm-slim
 
-# xvfb-run needs xauth, which --no-install-recommends would skip.
+# xvfb-run needs xauth, which --no-install-recommends would skip. x11vnc: optional view of the screen (VNC_PASSWORD).
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends xvfb xauth \
+  && apt-get install -y --no-install-recommends xvfb xauth x11vnc \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -22,6 +22,7 @@ USER node
 ENV TZ=Europe/Berlin LANG=de_DE.UTF-8
 
 # Headful Chrome (best stealth) on a fixed virtual screen. With HEADLESS=1 Chrome runs headless and Xvfb idles.
-ENTRYPOINT ["xvfb-run", "-a", "--server-args=-screen 0 1920x1080x24"]
+# scripts/docker-entrypoint.sh starts x11vnc on that screen when VNC_PASSWORD is set, then runs the command.
+ENTRYPOINT ["xvfb-run", "-a", "--server-args=-screen 0 1920x1080x24", "sh", "scripts/docker-entrypoint.sh"]
 # The launcher itself, not the npm script: its --env-file flags need files that the image does not contain.
 CMD ["node", "scripts/run-activation.mjs"]

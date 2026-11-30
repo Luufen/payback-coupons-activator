@@ -58,7 +58,7 @@ async function activate(button) {
 }
 
 // Long enough for the first mocked fetch after page load; still far below the production 10 s.
-const FAST = { clickTimeoutMs: 1_500, reloadEvery: 50 };
+const FAST = { clickTimeoutMs: 1_500, reloadEvery: 50, clickPauseMs: [0, 0] } as const;
 
 test("activates every open coupon and reports the total", async ({ page }) => {
   const site = couponSite({ ids: ["a", "b", "c"] });
@@ -72,6 +72,18 @@ test("activates every open coupon and reports the total", async ({ page }) => {
   expect([...site.activated].sort()).toEqual(["a", "b", "c"]);
   expect(coupons.activatedCount).toBe(3);
   expect(await coupons.hasNoCouponsLeft()).toBe(true);
+});
+
+test("pauses between clicks", async ({ page }) => {
+  await mockHosts(page, couponSite({ ids: ["a", "b", "c"] }).handler);
+  const coupons = new CouponPage(page, { ...FAST, clickPauseMs: [300, 300] });
+  await coupons.navigate();
+
+  const start = Date.now();
+  expect(await coupons.activateAllCoupons()).toBe(3);
+
+  // Two pauses for three clicks.
+  expect(Date.now() - start).toBeGreaterThanOrEqual(600);
 });
 
 test("countAvailableCoupons counts only not-activated buttons", async ({ page }) => {

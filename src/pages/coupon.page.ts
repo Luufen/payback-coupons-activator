@@ -11,6 +11,8 @@ export type CouponPageOptions = {
   loadTimeoutMs?: number;
   // Reload the coupon page after this many activations (PayBack stops rendering coupons after many clicks).
   reloadEvery?: number;
+  // Random pause [min, max] in ms before every click after the first, so the clicks do not come at a machine pace.
+  clickPauseMs?: readonly [number, number];
 };
 
 const DEFAULTS = {
@@ -18,6 +20,7 @@ const DEFAULTS = {
   clickTimeoutMs: 10_000,
   loadTimeoutMs: 30_000,
   reloadEvery: 50,
+  clickPauseMs: [500, 1500],
 } as const;
 
 const Selectors = {
@@ -57,6 +60,7 @@ export class CouponPage {
     const failed = new Set<string>();
     const startCount = this.activatedCount;
     let activatedSinceReload = 0;
+    let clicked = false;
 
     for (;;) {
       if (this.activatedCount - startCount >= limit) break;
@@ -71,6 +75,9 @@ export class CouponPage {
       const ids = await buttons.evaluateAll(els => els.map(el => el.getAttribute("data-testid") ?? ""));
       const nextId = ids.find(id => !failed.has(id));
       if (!nextId) break;
+
+      if (clicked) await this.pause();
+      clicked = true;
 
       const selector = `[data-testid="${nextId}"]`;
       try {
@@ -90,6 +97,12 @@ export class CouponPage {
     }
 
     return this.activatedCount;
+  }
+
+  private async pause(): Promise<void> {
+    const [min, max] = this.options.clickPauseMs;
+    const ms = min + Math.random() * (max - min);
+    if (ms > 0) await this.page.waitForTimeout(ms);
   }
 
   async countAvailableCoupons(): Promise<number> {
