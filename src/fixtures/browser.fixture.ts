@@ -3,6 +3,7 @@ import { chromium } from "patchright";
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { blockAdsAndTrackers } from "../services/request-blocker.service";
 
 // Persistent across runs so Cloudflare can accumulate trust (cf_clearance cookie) for this browser.
 // Delete the directory manually only when the profile is corrupted.
@@ -19,6 +20,8 @@ export const test = base.extend<{ context: BrowserContext }>({
       headless: process.env.HEADLESS === "1", // opt-in; headful (default) is the stealthier mode
       viewport: null,
     });
+    // Opt-in and untested against Cloudflare: request interception could be a detectable signal.
+    if (process.env.BLOCK_ADS === "1") await blockAdsAndTrackers(context);
 
     try {
       await use(context);
